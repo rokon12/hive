@@ -264,7 +264,7 @@ mvn spring-boot:run -pl hive-vthreads
 
 ## 11. Dashboard Preview
 
-![Hive Console Dashboard](img.png)
+![Hive Console Dashboard](dashboard.png)
 
 The dashboard features:
 - **Control Deck** - Send temperature readings manually or generate random data
