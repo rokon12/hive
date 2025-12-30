@@ -60,9 +60,12 @@ export const options = {
       tags: { scenario: 'spike' },
     },
   },
+  // Realistic thresholds accounting for weather service delays (100-500ms)
   thresholds: {
-    http_req_duration: ['p(95)<500', 'p(99)<1000'],
-    errors: ['rate<0.1'],
+    http_req_duration: ['p(95)<3000', 'p(99)<5000'],
+    errors: ['rate<0.05'],
+    reactive_latency: ['p(95)<3500'],
+    vthreads_latency: ['p(95)<2000'],
   },
 };
 

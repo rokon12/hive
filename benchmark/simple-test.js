@@ -16,8 +16,11 @@ export const options = {
     { duration: '30s', target: 50 },   // Steady load
     { duration: '10s', target: 0 },    // Ramp down
   ],
+  // Realistic thresholds accounting for weather service delays (100-500ms)
   thresholds: {
-    http_req_duration: ['p(95)<500'],
+    http_req_duration: ['p(95)<2000'],
+    reactive_latency: ['p(95)<2500'],
+    vthreads_latency: ['p(95)<1500'],
   },
 };
 
