@@ -140,22 +140,46 @@ EOF
 }
 
 stop_and_collect() {
-    log_header "Stopping Services & Collecting JFR Recordings"
+    log_header "Dumping JFR Recordings"
 
     cd "$PROJECT_DIR"
 
-    # Graceful stop to trigger dumponexit
+    # Explicitly dump JFR recordings using jcmd before stopping
+    log_info "Dumping reactive JFR recording..."
+    docker compose --profile jfr exec -T hive-reactive-jfr \
+        jcmd 1 JFR.dump name=1 filename=/recordings/reactive.jfr 2>/dev/null || \
+        docker compose --profile jfr exec -T hive-reactive-jfr \
+        jcmd 7 JFR.dump name=1 filename=/recordings/reactive.jfr 2>/dev/null || \
+        log_warn "Could not dump reactive recording"
+
+    log_info "Dumping vthreads JFR recording..."
+    docker compose --profile jfr exec -T hive-vthreads-jfr \
+        jcmd 1 JFR.dump name=1 filename=/recordings/vthreads.jfr 2>/dev/null || \
+        docker compose --profile jfr exec -T hive-vthreads-jfr \
+        jcmd 7 JFR.dump name=1 filename=/recordings/vthreads.jfr 2>/dev/null || \
+        log_warn "Could not dump vthreads recording"
+
+    sleep 1
+
+    log_header "Stopping Services"
     docker compose --profile jfr stop hive-reactive-jfr hive-vthreads-jfr
 
-    sleep 2
-
-    # Check if recordings exist
-    if [ -f "$RECORDINGS_DIR/reactive.jfr" ] && [ -f "$RECORDINGS_DIR/vthreads.jfr" ]; then
-        log_success "JFR recordings collected!"
-        ls -lh "$RECORDINGS_DIR"/*.jfr
+    # Check if recordings exist and have content
+    echo ""
+    if [ -f "$RECORDINGS_DIR/reactive.jfr" ] && [ -s "$RECORDINGS_DIR/reactive.jfr" ]; then
+        log_success "Reactive JFR recording collected!"
     else
-        log_warn "Some recordings may be missing. Check container logs."
+        log_warn "Reactive recording missing or empty"
     fi
+
+    if [ -f "$RECORDINGS_DIR/vthreads.jfr" ] && [ -s "$RECORDINGS_DIR/vthreads.jfr" ]; then
+        log_success "VThreads JFR recording collected!"
+    else
+        log_warn "VThreads recording missing or empty"
+    fi
+
+    echo ""
+    ls -lh "$RECORDINGS_DIR"/*.jfr 2>/dev/null || true
 }
 
 analyze_recordings() {
