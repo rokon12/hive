@@ -1009,7 +1009,67 @@
       </div>
     </section>
 
-    <section class="card" style="grid-column: span 2; animation-delay: 0.25s;">
+    <section class="card" style="animation-delay: 0.25s;">
+      <div class="card-header">
+        <div class="card-title">
+          <div class="card-icon">&#x26A0;</div>
+          <h2>Alerts</h2>
+        </div>
+        <span class="card-badge" id="alertCount">0 alerts</span>
+      </div>
+      <div class="alert-list" id="alertList">
+        <div class="empty-state"><div class="empty-state-icon">&#x2713;</div>No active alerts</div>
+      </div>
+      <style>
+        .alert-list { max-height: 200px; overflow: auto; }
+        .alert-item { padding: 10px 12px; border-radius: 8px; margin-bottom: 8px; display: flex; align-items: center; gap: 10px; animation: slideIn 0.3s ease; }
+        .alert-item.HIGH_TEMP { background: rgba(231, 76, 60, 0.15); border-left: 3px solid #e74c3c; }
+        .alert-item.LOW_TEMP { background: rgba(52, 152, 219, 0.15); border-left: 3px solid #3498db; }
+        .alert-item.ABNORMAL_DELTA { background: rgba(241, 196, 15, 0.15); border-left: 3px solid #f1c40f; }
+        .alert-icon { font-size: 18px; }
+        .alert-content { flex: 1; }
+        .alert-title { font-weight: 600; font-size: 13px; }
+        .alert-detail { font-size: 11px; color: var(--muted); }
+        .alert-time { font-size: 10px; color: var(--muted); white-space: nowrap; }
+      </style>
+    </section>
+
+    <section class="card" style="animation-delay: 0.3s;">
+      <div class="card-header">
+        <div class="card-title">
+          <div class="card-icon">&#x2600;</div>
+          <h2>Weather</h2>
+        </div>
+        <span id="weatherStatus" class="card-badge">--</span>
+      </div>
+      <div class="weather-comparison">
+        <div class="weather-item">
+          <div class="weather-label">Indoor</div>
+          <div class="weather-value" id="indoorTemp">--°C</div>
+        </div>
+        <div class="weather-delta" id="tempDelta">
+          <span class="delta-arrow">&#x2194;</span>
+          <span class="delta-value">--°C</span>
+        </div>
+        <div class="weather-item">
+          <div class="weather-label">Outdoor</div>
+          <div class="weather-value" id="outdoorTemp">--°C</div>
+        </div>
+      </div>
+      <style>
+        .weather-comparison { display: flex; align-items: center; justify-content: space-between; padding: 16px 0; }
+        .weather-item { text-align: center; flex: 1; }
+        .weather-label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px; color: var(--muted); margin-bottom: 4px; }
+        .weather-value { font-size: 28px; font-weight: 700; color: var(--ink); }
+        .weather-delta { display: flex; flex-direction: column; align-items: center; padding: 8px 16px; border-radius: 8px; background: rgba(74, 119, 182, 0.1); }
+        .weather-delta.warning { background: rgba(241, 196, 15, 0.2); }
+        .weather-delta.danger { background: rgba(231, 76, 60, 0.2); }
+        .delta-arrow { font-size: 18px; color: var(--muted); }
+        .delta-value { font-size: 14px; font-weight: 600; color: var(--accent); }
+      </style>
+    </section>
+
+    <section class="card" style="grid-column: span 2; animation-delay: 0.35s;">
       <div class="card-header">
         <div class="card-title">
           <div class="card-icon">&#x26A1;</div>
@@ -1265,7 +1325,14 @@
         });
 
         if (response.ok) {
+          const result = await response.json();
           showToast(`Reading sent: ${temp.toFixed(1)}°C from ${payload.sensorId}`, "success");
+
+          // Update weather display with the processing result
+          const indoor = result.reading?.temperature;
+          const outdoor = result.weather?.available ? result.weather.temperature : null;
+          const delta = result.deltaFromOutdoor;
+          updateWeatherDisplay(indoor, outdoor, delta);
         } else {
           const message = await response.text();
           showToast("Failed: " + message, "error");
@@ -1416,11 +1483,93 @@
       };
     }
 
+    // Alert Stream
+    const alertList = document.getElementById("alertList");
+    const alertCount = document.getElementById("alertCount");
+    const alerts = [];
+
+    function connectAlertStream() {
+      const alertSource = new EventSource("/api/alerts/stream");
+
+      alertSource.addEventListener("alert", (event) => {
+        try {
+          const alert = JSON.parse(event.data);
+          addAlert(alert);
+        } catch (e) {
+          console.error("Failed to parse alert:", e);
+        }
+      });
+
+      alertSource.onerror = () => {
+        alertSource.close();
+        setTimeout(connectAlertStream, 5000);
+      };
+    }
+
+    function addAlert(alert) {
+      alerts.unshift(alert);
+      alerts.splice(20);
+      alertCount.textContent = `${alerts.length} alerts`;
+
+      const icons = { HIGH_TEMP: "&#x1F525;", LOW_TEMP: "&#x2744;", ABNORMAL_DELTA: "&#x26A0;" };
+      const titles = { HIGH_TEMP: "High Temperature", LOW_TEMP: "Low Temperature", ABNORMAL_DELTA: "Abnormal Delta" };
+
+      alertList.innerHTML = alerts.map(a => `
+        <div class="alert-item ${a.alertType}">
+          <span class="alert-icon">${icons[a.alertType] || "&#x26A0;"}</span>
+          <div class="alert-content">
+            <div class="alert-title">${titles[a.alertType] || a.alertType}</div>
+            <div class="alert-detail">Sensor ${a.sensorId}: ${a.actualValue.toFixed(1)}°C (threshold: ${a.thresholdValue.toFixed(1)}°C)</div>
+          </div>
+          <span class="alert-time">${new Date(a.triggeredAt).toLocaleTimeString()}</span>
+        </div>
+      `).join("") || '<div class="empty-state"><div class="empty-state-icon">&#x2713;</div>No active alerts</div>';
+
+      showToast(`Alert: ${titles[alert.alertType]} on ${alert.sensorId}`, "error");
+    }
+
+    async function refreshAlerts() {
+      try {
+        const response = await fetch("/api/alerts?limit=10");
+        if (response.ok) {
+          const data = await response.json();
+          data.forEach(a => {
+            if (!alerts.find(x => x.id === a.id)) alerts.push(a);
+          });
+          alerts.sort((a, b) => new Date(b.triggeredAt) - new Date(a.triggeredAt));
+          alertCount.textContent = `${alerts.length} alerts`;
+        }
+      } catch (err) {
+        console.error("Failed to fetch alerts:", err);
+      }
+    }
+
+    function updateWeatherDisplay(indoor, outdoor, delta) {
+      document.getElementById("indoorTemp").textContent = indoor ? indoor.toFixed(1) + "°C" : "--°C";
+      document.getElementById("outdoorTemp").textContent = outdoor ? outdoor.toFixed(1) + "°C" : "--°C";
+
+      const deltaElem = document.getElementById("tempDelta");
+      const deltaValue = deltaElem.querySelector(".delta-value");
+
+      if (delta !== null && delta !== undefined) {
+        deltaValue.textContent = (delta >= 0 ? "+" : "") + delta.toFixed(1) + "°C";
+        deltaElem.classList.remove("warning", "danger");
+        if (Math.abs(delta) > 10) deltaElem.classList.add("danger");
+        else if (Math.abs(delta) > 5) deltaElem.classList.add("warning");
+      } else {
+        deltaValue.textContent = "--°C";
+      }
+
+      document.getElementById("weatherStatus").textContent = outdoor ? "Live" : "N/A";
+    }
+
     // Initialize
     connectStream();
+    connectAlertStream();
     refreshLatest();
     refreshHistory();
     refreshStatus();
+    refreshAlerts();
     if (state.autoRefresh) startAutoRefresh();
   </script>
 </body>

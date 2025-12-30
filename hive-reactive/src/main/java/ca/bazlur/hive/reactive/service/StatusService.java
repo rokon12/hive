@@ -18,7 +18,7 @@ public class StatusService {
     }
 
     public Mono<BuildingStatus> status() {
-        return repository.latestSnapshot().collectList().map(this::aggregate);
+        return repository.latestTemperatures().collectList().map(this::aggregate);
     }
 
     private BuildingStatus aggregate(List<TemperatureReading> readings) {

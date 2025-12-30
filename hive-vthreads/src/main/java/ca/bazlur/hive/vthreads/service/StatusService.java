@@ -17,7 +17,7 @@ public class StatusService {
     }
 
     public BuildingStatus status() {
-        return aggregate(repository.latestSnapshot());
+        return aggregate(repository.latestTemperatures());
     }
 
     private BuildingStatus aggregate(List<TemperatureReading> readings) {

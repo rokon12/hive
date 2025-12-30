@@ -18,7 +18,7 @@ public class SseBroadcaster {
         subscribers.add(emitter);
         emitter.onCompletion(() -> subscribers.remove(emitter));
         emitter.onTimeout(() -> subscribers.remove(emitter));
-        emitter.onError(e -> subscribers.remove(emitter));
+        emitter.onError(_ -> subscribers.remove(emitter));
         return emitter;
     }
 
