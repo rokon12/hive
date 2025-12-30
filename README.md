@@ -31,22 +31,179 @@ A building with multiple thermostats reporting temperature readings. The system 
 
 Both implementations share the same logical architecture — only the concurrency model differs.
 
-### 3.1 Components
+### 3.1 High-Level Architecture
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              HIVE ARCHITECTURE                               │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│   ┌──────────┐  ┌──────────┐  ┌──────────┐                                  │
+│   │ Sensor   │  │ Sensor   │  │ Sensor   │    Temperature                   │
+│   │  T-1     │  │  T-2     │  │  T-N     │    Readings                      │
+│   └────┬─────┘  └────┬─────┘  └────┬─────┘                                  │
+│        │             │             │                                         │
+│        └─────────────┼─────────────┘                                         │
+│                      ▼                                                       │
+│   ┌─────────────────────────────────────────────────────────────────────┐   │
+│   │                     REST API  (POST /api/readings)                   │   │
+│   └─────────────────────────────────┬───────────────────────────────────┘   │
+│                                     ▼                                        │
+│   ┌─────────────────────────────────────────────────────────────────────┐   │
+│   │                        INGESTION SERVICE                             │   │
+│   │  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌────────────┐  │   │
+│   │  │ Rate Limit  │→ │   Weather   │→ │   Alert     │→ │ Aggregation│  │   │
+│   │  │   Check     │  │   Fetch     │  │   Check     │  │   Update   │  │   │
+│   │  └─────────────┘  └─────────────┘  └─────────────┘  └────────────┘  │   │
+│   └───────────┬─────────────────────────────────┬───────────────────────┘   │
+│               │                                 │                            │
+│       ┌───────┴───────┐                 ┌───────┴───────┐                   │
+│       ▼               ▼                 ▼               ▼                   │
+│   ┌───────┐     ┌───────────┐     ┌───────────┐   ┌───────────┐            │
+│   │ Store │     │  SSE      │     │  Alert    │   │  Weather  │            │
+│   │ (DB)  │     │ Broadcast │     │ Broadcast │   │  Service  │            │
+│   └───┬───┘     └─────┬─────┘     └─────┬─────┘   └───────────┘            │
+│       │               │                 │                                    │
+│       ▼               ▼                 ▼                                    │
+│   ┌───────┐     ┌───────────────────────────┐                               │
+│   │Postgre│     │      Browser Dashboard     │                               │
+│   │  SQL  │     │  ┌─────┐ ┌─────┐ ┌─────┐  │                               │
+│   └───────┘     │  │Live │ │Alert│ │Trend│  │                               │
+│                 │  │Feed │ │Panel│ │Chart│  │                               │
+│                 │  └─────┘ └─────┘ └─────┘  │                               │
+│                 └───────────────────────────┘                               │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.2 Request Processing Flow
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                          REQUEST PROCESSING PIPELINE                         │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  POST /api/readings                                                          │
+│         │                                                                    │
+│         ▼                                                                    │
+│  ┌──────────────┐    exceeded    ┌─────────────┐                            │
+│  │  Rate Limit  │───────────────→│ 429 Error   │                            │
+│  │    Check     │                └─────────────┘                            │
+│  └──────┬───────┘                                                            │
+│         │ pass                                                               │
+│         ▼                                                                    │
+│  ┌──────────────────────────────────────────────────────────┐               │
+│  │              PARALLEL OPERATIONS (Fan-out)                │               │
+│  │  ┌────────────────┐  ┌────────────────┐  ┌─────────────┐ │               │
+│  │  │  Save to DB    │  │ SSE Broadcast  │  │Fetch Weather│ │               │
+│  │  │  (Repository)  │  │ (Subscribers)  │  │  (Retry 3x) │ │               │
+│  │  └────────────────┘  └────────────────┘  └─────────────┘ │               │
+│  └──────────────────────────────────────────────────────────┘               │
+│         │                                                                    │
+│         ▼                                                                    │
+│  ┌──────────────┐                                                            │
+│  │ Compute Delta│  (indoor - outdoor temperature)                           │
+│  └──────┬───────┘                                                            │
+│         ▼                                                                    │
+│  ┌──────────────┐    threshold    ┌─────────────────┐                       │
+│  │ Alert Check  │────exceeded────→│ Trigger Alert   │                       │
+│  │ (Thresholds) │                 │ + SSE Broadcast │                       │
+│  └──────┬───────┘                 └─────────────────┘                       │
+│         │                                                                    │
+│         ▼                                                                    │
+│  ┌──────────────┐                                                            │
+│  │   Response   │  ProcessingResult { reading, weather, delta, alert? }     │
+│  └──────────────┘                                                            │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.3 Reactive vs Virtual Threads Comparison
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                    CONCURRENCY MODEL COMPARISON                              │
+├──────────────────────────────────┬──────────────────────────────────────────┤
+│        REACTIVE (WebFlux)        │       VIRTUAL THREADS (Loom)             │
+├──────────────────────────────────┼──────────────────────────────────────────┤
+│                                  │                                          │
+│  Mono.zip(                       │  try (var scope = StructuredTaskScope    │
+│      repository.save(r),         │                        .open()) {        │
+│      broadcaster.broadcast(r),   │      scope.fork(() -> repo.save(r));     │
+│      weatherService.fetch(loc)   │      scope.fork(() -> broadcast(r));     │
+│  ).flatMap(tuple -> {            │      scope.fork(() -> weather(loc));     │
+│      // process results          │      scope.join();                       │
+│  }).onErrorResume(ex -> {        │      // results ready                    │
+│      // handle error             │  } catch (Exception e) {                 │
+│  });                             │      // handle error                     │
+│                                  │  }                                       │
+│                                  │                                          │
+├──────────────────────────────────┼──────────────────────────────────────────┤
+│  ┌──────────────────────────┐    │  ┌──────────────────────────┐            │
+│  │ Event Loop (Non-blocking)│    │  │ Virtual Thread per Task  │            │
+│  │                          │    │  │                          │            │
+│  │   ┌───┐ ┌───┐ ┌───┐     │    │  │   ┌───┐ ┌───┐ ┌───┐     │            │
+│  │   │ T │ │ T │ │ T │     │    │  │   │VT1│ │VT2│ │VT3│     │            │
+│  │   └─┬─┘ └─┬─┘ └─┬─┘     │    │  │   └─┬─┘ └─┬─┘ └─┬─┘     │            │
+│  │     └─────┼─────┘       │    │  │     │     │     │       │            │
+│  │           ▼             │    │  │     ▼     ▼     ▼       │            │
+│  │   ┌─────────────┐       │    │  │   (each can block)      │            │
+│  │   │  Scheduler  │       │    │  │   (cheap to create)     │            │
+│  │   └─────────────┘       │    │  │   (normal stack trace)  │            │
+│  └──────────────────────────┘    │  └──────────────────────────┘            │
+│                                  │                                          │
+│  Operators: flatMap, zip,        │  Keywords: try, catch, for,              │
+│  retryWhen, onErrorResume        │  while, if/else, return                  │
+│                                  │                                          │
+└──────────────────────────────────┴──────────────────────────────────────────┘
+```
+
+### 3.4 Component Details
 
 | Component | Description |
 |-----------|-------------|
 | **Sensor Simulator** | Generates temperature readings for N thermostats at configurable intervals |
 | **Ingestion Service** | Receives readings, validates, and coordinates storage + notification |
-| **Store** | Persists readings to PostgreSQL |
-| **Dashboard** | SSE endpoint streaming temperature updates to browsers |
+| **Weather Service** | Fetches outdoor temperature with retry logic and circuit breaker |
+| **Alert Service** | Checks thresholds (min/max temp, outdoor delta) and triggers alerts |
+| **Rate Limiter** | Limits readings per sensor per minute (sliding window) |
+| **Aggregation Service** | Computes rolling averages and hourly statistics |
+| **SSE Broadcaster** | Pushes real-time updates to connected browser dashboards |
+| **Store** | Persists readings, alerts, and aggregations to PostgreSQL |
 
-### 3.2 Data Flow
+### 3.5 Database Schema
 
 ```
-Sensor → Ingestion Service → [Store + Dashboard SSE] → Browser
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                              DATABASE SCHEMA                                 │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│  ┌─────────────────────┐       ┌─────────────────────┐                      │
+│  │      readings       │       │  sensor_thresholds  │                      │
+│  ├─────────────────────┤       ├─────────────────────┤                      │
+│  │ id: BIGSERIAL PK    │       │ id: BIGSERIAL PK    │                      │
+│  │ sensor_id: TEXT     │       │ sensor_id: TEXT UQ  │                      │
+│  │ temperature: DOUBLE │       │ min_temp: DOUBLE    │                      │
+│  │ timestamp: TIMESTAMPTZ      │ max_temp: DOUBLE    │                      │
+│  └─────────────────────┘       │ max_outdoor_delta   │                      │
+│           │                    └─────────────────────┘                      │
+│           │                              │                                   │
+│           ▼                              ▼                                   │
+│  ┌─────────────────────┐       ┌─────────────────────┐                      │
+│  │       alerts        │       │    hourly_stats     │                      │
+│  ├─────────────────────┤       ├─────────────────────┤                      │
+│  │ id: BIGSERIAL PK    │       │ id: BIGSERIAL PK    │                      │
+│  │ sensor_id: TEXT     │       │ sensor_id: TEXT     │                      │
+│  │ alert_type: TEXT    │       │ hour_start: TIMESTAMPTZ                    │
+│  │ actual_value: DOUBLE│       │ avg_temp: DOUBLE    │                      │
+│  │ threshold_value     │       │ min_temp: DOUBLE    │                      │
+│  │ outdoor_temp: DOUBLE│       │ max_temp: DOUBLE    │                      │
+│  │ triggered_at        │       │ reading_count: INT  │                      │
+│  │ acknowledged: BOOL  │       └─────────────────────┘                      │
+│  └─────────────────────┘                                                     │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
 ```
-
-The ingestion service performs two concurrent operations for each reading: persisting to database and broadcasting to SSE subscribers. This fan-out pattern is where the concurrency models diverge most visibly.
 
 ---
 
@@ -199,13 +356,31 @@ public void sendHeartbeat() {
 
 Both implementations expose identical APIs:
 
+### 7.1 Temperature Readings
+
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/api/readings` | Submit a temperature reading |
+| POST | `/api/readings` | Submit a temperature reading (returns ProcessingResult with weather) |
 | GET | `/api/readings/{sensorId}` | Get latest reading for a sensor |
 | GET | `/api/readings/history` | Query historical readings |
 | GET | `/api/stream` | SSE stream of temperature updates |
 | GET | `/api/status` | Aggregated building status |
+
+### 7.2 Alerts
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/alerts` | Get recent alerts (default limit: 50) |
+| GET | `/api/alerts/unacknowledged` | Get unacknowledged alerts |
+| GET | `/api/alerts/stream` | SSE stream of real-time alerts |
+| POST | `/api/alerts/{id}/acknowledge` | Acknowledge an alert |
+
+### 7.3 Aggregations
+
+| Method | Endpoint | Description |
+|--------|----------|-------------|
+| GET | `/api/aggregates` | Get rolling aggregates for all sensors |
+| GET | `/api/aggregates/{sensorId}` | Get rolling aggregate for a specific sensor |
 
 ---
 
@@ -271,6 +446,124 @@ The dashboard features:
 - **Live Metrics** - Real-time KPIs with animated thermometer visualization
 - **Trend Chart** - Sparkline showing recent temperature readings
 - **History Table** - Scrollable list of recent readings with color-coded sensors
+- **Alerts Panel** - Real-time alert notifications with color-coded severity (high temp, low temp, abnormal delta)
+- **Weather Comparison** - Indoor vs outdoor temperature with delta indicator
 - **Live Feed** - SSE stream console with connection status indicator
 - **Dark Mode** - Toggle between light and dark themes
 - **Keyboard Shortcuts** - `S` to send, `R` for random, `D` for dark mode
+
+---
+
+## 12. Resilience Patterns
+
+Both implementations include resilience patterns with different approaches:
+
+### 12.1 Circuit Breaker
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                          CIRCUIT BREAKER PATTERN                             │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│   CLOSED ──────────────────► OPEN ──────────────────► HALF-OPEN             │
+│     │      (failure threshold     (wait duration        │                   │
+│     │         exceeded)            expires)             │                   │
+│     │                                                   │                   │
+│     │◄──────────────────────────────────────────────────┘                   │
+│              (success in half-open)                                          │
+│                                                                              │
+├──────────────────────────────────┬──────────────────────────────────────────┤
+│           REACTIVE               │          VIRTUAL THREADS                 │
+├──────────────────────────────────┼──────────────────────────────────────────┤
+│  Resilience4j + CircuitBreaker   │  Hand-rolled SimpleCircuitBreaker        │
+│  Operator:                       │  (~50 lines of code):                    │
+│                                  │                                          │
+│  .transformDeferred(             │  circuitBreaker.execute(                 │
+│    CircuitBreakerOperator.of(cb) │      () -> fetchWeather(loc),            │
+│  )                               │      () -> WeatherData.unavailable()     │
+│                                  │  );                                      │
+│                                  │                                          │
+│  Config via CircuitBreakerConfig │  Simple state machine with               │
+│  and CircuitBreakerRegistry      │  AtomicReference and counters            │
+└──────────────────────────────────┴──────────────────────────────────────────┘
+```
+
+### 12.2 Rate Limiting
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                           RATE LIMITING PATTERN                              │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│   Sliding Window: 10 requests per sensor per minute                         │
+│                                                                              │
+│   Time ────────────────────────────────────────────────────────────►        │
+│        │←─────────── 1 minute window ───────────►│                          │
+│        ▼                                          ▼                          │
+│   ┌────┬────┬────┬────┬────┬────┬────┬────┬────┬────┐                       │
+│   │ R1 │ R2 │ R3 │ R4 │ R5 │ R6 │ R7 │ R8 │ R9 │R10 │ ← R11 rejected (429) │
+│   └────┴────┴────┴────┴────┴────┴────┴────┴────┴────┘                       │
+│                                                                              │
+├──────────────────────────────────┬──────────────────────────────────────────┤
+│           REACTIVE               │          VIRTUAL THREADS                 │
+├──────────────────────────────────┼──────────────────────────────────────────┤
+│  Resilience4j RateLimiter or     │  ConcurrentLinkedDeque with              │
+│  custom Sink-based limiter       │  timestamp sliding window                │
+│                                  │                                          │
+│  Complex buffer management       │  Simple checkLimit() method              │
+│  with backpressure handling      │  throws RateLimitExceededException       │
+└──────────────────────────────────┴──────────────────────────────────────────┘
+```
+
+### 12.3 Retry with Backoff
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         RETRY WITH EXPONENTIAL BACKOFF                       │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│   Attempt 1 ──► Fail ──► Wait 200ms ──► Attempt 2 ──► Fail ──► Wait 400ms   │
+│                                                                              │
+│   ──► Attempt 3 ──► Fail ──► Wait 800ms ──► Attempt 4 ──► Success!          │
+│                                                                              │
+├──────────────────────────────────┬──────────────────────────────────────────┤
+│           REACTIVE               │          VIRTUAL THREADS                 │
+├──────────────────────────────────┼──────────────────────────────────────────┤
+│  .retryWhen(Retry.backoff(       │  for (int i = 0; i < MAX; i++) {         │
+│      3, Duration.ofMillis(200)   │      try {                               │
+│  ).maxBackoff(Duration.ofSecs(2))│          return fetch();                 │
+│  .filter(ex -> isRetryable(ex))) │      } catch (Exception e) {             │
+│                                  │          Thread.sleep(delay);            │
+│                                  │          delay = Math.min(delay*2, max); │
+│                                  │      }                                   │
+│                                  │  }                                       │
+└──────────────────────────────────┴──────────────────────────────────────────┘
+```
+
+---
+
+## 13. Project Structure
+
+```
+hive/
+├── hive-reactive/                 # Spring WebFlux + R2DBC
+│   └── src/main/java/.../
+│       ├── controller/            # REST + SSE endpoints
+│       ├── service/               # Business logic with Mono/Flux
+│       ├── repository/            # R2DBC repositories
+│       ├── model/                 # Domain records
+│       ├── config/                # WebClient, Resilience4j
+│       └── exception/             # Custom exceptions
+│
+├── hive-vthreads/                 # Spring MVC + Virtual Threads
+│   └── src/main/java/.../
+│       ├── controller/            # REST + SSE endpoints
+│       ├── service/               # Business logic with StructuredTaskScope
+│       ├── repository/            # JDBC repositories
+│       ├── model/                 # Domain records
+│       ├── util/                  # SimpleCircuitBreaker
+│       └── exception/             # Custom exceptions
+│
+├── docker-compose.yml             # PostgreSQL setup
+└── README.md                      # This file
+```
