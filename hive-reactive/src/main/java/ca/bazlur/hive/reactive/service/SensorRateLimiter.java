@@ -3,9 +3,9 @@ package ca.bazlur.hive.reactive.service;
 import ca.bazlur.hive.reactive.exception.RateLimitExceededException;
 import io.github.resilience4j.ratelimiter.RateLimiter;
 import io.github.resilience4j.ratelimiter.RateLimiterConfig;
-import io.github.resilience4j.ratelimiter.RateLimiterRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
 
@@ -24,21 +24,33 @@ import java.util.concurrent.ConcurrentMap;
  *
  * Compare with virtual threads version which uses a simple sliding window
  * with ConcurrentLinkedDeque (~30 lines of code).
+ *
+ * Configure via properties:
+ * - hive.rate-limit.enabled=false (disable for benchmarks)
+ * - hive.rate-limit.requests-per-minute=60 (default)
  */
 @Service
 public class SensorRateLimiter {
     private static final Logger log = LoggerFactory.getLogger(SensorRateLimiter.class);
-    private static final int REQUESTS_PER_MINUTE = 60;
 
     private final ConcurrentMap<String, RateLimiter> limiters = new ConcurrentHashMap<>();
-    private final RateLimiterConfig config;
+    private RateLimiterConfig config;
 
-    public SensorRateLimiter() {
-        this.config = RateLimiterConfig.custom()
-                .limitRefreshPeriod(Duration.ofMinutes(1))
-                .limitForPeriod(REQUESTS_PER_MINUTE)
-                .timeoutDuration(Duration.ZERO)
-                .build();
+    @Value("${hive.rate-limit.enabled:true}")
+    private boolean enabled;
+
+    @Value("${hive.rate-limit.requests-per-minute:60}")
+    private int requestsPerMinute;
+
+    private RateLimiterConfig getConfig() {
+        if (config == null) {
+            config = RateLimiterConfig.custom()
+                    .limitRefreshPeriod(Duration.ofMinutes(1))
+                    .limitForPeriod(requestsPerMinute)
+                    .timeoutDuration(Duration.ZERO)
+                    .build();
+        }
+        return config;
     }
 
     /**
@@ -48,6 +60,10 @@ public class SensorRateLimiter {
      * or errors with RateLimitExceededException if rate limit exceeded.
      */
     public Mono<Void> checkLimit(String sensorId) {
+        if (!enabled) {
+            return Mono.empty(); // Rate limiting disabled
+        }
+
         return Mono.fromCallable(() -> {
                     RateLimiter limiter = limiters.computeIfAbsent(sensorId, this::createLimiter);
                     return limiter.acquirePermission();
@@ -63,13 +79,16 @@ public class SensorRateLimiter {
     }
 
     private RateLimiter createLimiter(String sensorId) {
-        return RateLimiter.of("sensor-" + sensorId, config);
+        return RateLimiter.of("sensor-" + sensorId, getConfig());
     }
 
     public int getRemainingPermits(String sensorId) {
+        if (!enabled) {
+            return Integer.MAX_VALUE;
+        }
         RateLimiter limiter = limiters.get(sensorId);
         if (limiter == null) {
-            return REQUESTS_PER_MINUTE;
+            return requestsPerMinute;
         }
         return limiter.getMetrics().getAvailablePermissions();
     }

@@ -3,6 +3,7 @@ package ca.bazlur.hive.vthreads.service;
 import ca.bazlur.hive.vthreads.exception.RateLimitExceededException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -21,20 +22,33 @@ import java.util.concurrent.ConcurrentMap;
  *
  * This hand-rolled implementation is ~40 lines and immediately readable.
  * Uses a simple sliding window with ConcurrentLinkedDeque.
+ *
+ * Configure via properties:
+ * - hive.rate-limit.enabled=false (disable for benchmarks)
+ * - hive.rate-limit.requests-per-minute=60 (default)
  */
 @Service
 public class SensorRateLimiter {
     private static final Logger log = LoggerFactory.getLogger(SensorRateLimiter.class);
-    private static final int REQUESTS_PER_MINUTE = 60;
     private static final long WINDOW_MS = 60_000;
 
     private final ConcurrentMap<String, ConcurrentLinkedDeque<Long>> windows = new ConcurrentHashMap<>();
+
+    @Value("${hive.rate-limit.enabled:true}")
+    private boolean enabled;
+
+    @Value("${hive.rate-limit.requests-per-minute:60}")
+    private int requestsPerMinute;
 
     /**
      * Check if a request from a sensor is allowed.
      * Simple, blocking implementation - perfect for virtual threads.
      */
     public void checkLimit(String sensorId) {
+        if (!enabled) {
+            return; // Rate limiting disabled
+        }
+
         ConcurrentLinkedDeque<Long> window = windows.computeIfAbsent(
                 sensorId, _ -> new ConcurrentLinkedDeque<>());
 
@@ -47,7 +61,7 @@ public class SensorRateLimiter {
         }
 
         // Check if we're over the limit
-        if (window.size() >= REQUESTS_PER_MINUTE) {
+        if (window.size() >= requestsPerMinute) {
             log.warn("Rate limit exceeded for sensor: {}", sensorId);
             throw new RateLimitExceededException(sensorId);
         }
@@ -57,9 +71,13 @@ public class SensorRateLimiter {
     }
 
     public int getRemainingPermits(String sensorId) {
+        if (!enabled) {
+            return Integer.MAX_VALUE;
+        }
+
         ConcurrentLinkedDeque<Long> window = windows.get(sensorId);
         if (window == null) {
-            return REQUESTS_PER_MINUTE;
+            return requestsPerMinute;
         }
 
         long now = Instant.now().toEpochMilli();
@@ -67,6 +85,6 @@ public class SensorRateLimiter {
 
         // Count non-expired entries
         int count = (int) window.stream().filter(ts -> ts >= cutoff).count();
-        return Math.max(0, REQUESTS_PER_MINUTE - count);
+        return Math.max(0, requestsPerMinute - count);
     }
 }
