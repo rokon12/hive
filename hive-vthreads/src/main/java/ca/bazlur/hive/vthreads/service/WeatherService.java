@@ -2,7 +2,8 @@ package ca.bazlur.hive.vthreads.service;
 
 import ca.bazlur.hive.vthreads.exception.WeatherServiceException;
 import ca.bazlur.hive.vthreads.model.WeatherData;
-import ca.bazlur.hive.vthreads.util.SimpleCircuitBreaker;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -20,15 +21,22 @@ import java.util.concurrent.StructuredTaskScope;
  * - try-catch for errors (vs onErrorResume())
  * - Plain method calls (vs flatMap/map chains)
  * - StructuredTaskScope for parallel calls (vs Mono.zip())
- * - SimpleCircuitBreaker (~50 lines) vs Resilience4j + CircuitBreakerOperator
  *
- * The logic is identical, but the code is ~3x shorter and immediately readable.
+ * Both versions now use Resilience4j for circuit breaker:
+ * - Reactive: transformDeferred(CircuitBreakerOperator.of(circuitBreaker))
+ * - Virtual Threads: circuitBreaker.executeSupplier(() -> ...) - simple method call
+ *
+ * The logic is identical, but the virtual threads code is more readable.
  */
 @Service
 public class WeatherService {
     private static final Logger log = LoggerFactory.getLogger(WeatherService.class);
     private final Random random = new Random();
-    private final SimpleCircuitBreaker circuitBreaker = SimpleCircuitBreaker.create("weather");
+    private final CircuitBreaker circuitBreaker;
+
+    public WeatherService(CircuitBreaker weatherCircuitBreaker) {
+        this.circuitBreaker = weatherCircuitBreaker;
+    }
 
     private static final double FAILURE_RATE = 0.15; // 15% failure rate
     private static final int MIN_DELAY_MS = 100;
@@ -39,14 +47,22 @@ public class WeatherService {
      * Fetches outdoor temperature with retry logic and circuit breaker.
      * Simple, readable code that does exactly what the reactive version does.
      *
-     * The circuit breaker is just a method call wrapping the logic -
-     * compare with Resilience4j's transformDeferred(CircuitBreakerOperator.of()).
+     * With Resilience4j, the circuit breaker is just a simple try-catch:
+     * - circuitBreaker.executeSupplier() wraps the call
+     * - CallNotPermittedException triggers the fallback
+     *
+     * Compare with reactive's transformDeferred(CircuitBreakerOperator.of()) chain.
      */
     public WeatherData fetchOutdoorTemperature(String location) {
-        return circuitBreaker.execute(
-                () -> fetchWithRetry(location),
-                () -> WeatherData.unavailable(location)
-        );
+        try {
+            return circuitBreaker.executeSupplier(() -> fetchWithRetry(location));
+        } catch (CallNotPermittedException e) {
+            log.debug("Circuit breaker {} is OPEN, using fallback", circuitBreaker.getName());
+            return WeatherData.unavailable(location);
+        } catch (Exception e) {
+            log.warn("Weather fetch failed: {}", e.getMessage());
+            return WeatherData.unavailable(location);
+        }
     }
 
     private WeatherData fetchWithRetry(String location) {
@@ -70,7 +86,7 @@ public class WeatherService {
                 new WeatherServiceException("Max retries exceeded for " + location);
     }
 
-    public SimpleCircuitBreaker.State getCircuitBreakerState() {
+    public CircuitBreaker.State getCircuitBreakerState() {
         return circuitBreaker.getState();
     }
 

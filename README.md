@@ -475,16 +475,16 @@ Both implementations include resilience patterns with different approaches:
 ├──────────────────────────────────┬──────────────────────────────────────────┤
 │           REACTIVE               │          VIRTUAL THREADS                 │
 ├──────────────────────────────────┼──────────────────────────────────────────┤
-│  Resilience4j + CircuitBreaker   │  Hand-rolled SimpleCircuitBreaker        │
-│  Operator:                       │  (~50 lines of code):                    │
-│                                  │                                          │
-│  .transformDeferred(             │  circuitBreaker.execute(                 │
-│    CircuitBreakerOperator.of(cb) │      () -> fetchWeather(loc),            │
-│  )                               │      () -> WeatherData.unavailable()     │
-│                                  │  );                                      │
-│                                  │                                          │
-│  Config via CircuitBreakerConfig │  Simple state machine with               │
-│  and CircuitBreakerRegistry      │  AtomicReference and counters            │
+│  Resilience4j + CircuitBreaker   │  Resilience4j + simple try-catch:        │
+│  Operator:                       │                                          │
+│                                  │  try {                                   │
+│  .transformDeferred(             │    return circuitBreaker                 │
+│    CircuitBreakerOperator.of(cb) │      .executeSupplier(() -> fetch());    │
+│  )                               │  } catch (CallNotPermittedException e) { │
+│                                  │    return fallback();                    │
+│  Wraps reactive chain in         │  }                                       │
+│  circuit breaker operator        │                                          │
+│                                  │  Same library, simpler usage pattern     │
 └──────────────────────────────────┴──────────────────────────────────────────┘
 ```
 
@@ -561,7 +561,7 @@ hive/
 │       ├── service/               # Business logic with StructuredTaskScope
 │       ├── repository/            # JDBC repositories
 │       ├── model/                 # Domain records
-│       ├── util/                  # SimpleCircuitBreaker
+│       ├── config/                # Resilience4j config
 │       └── exception/             # Custom exceptions
 │
 ├── docker-compose.yml             # PostgreSQL setup
