@@ -81,15 +81,4 @@ public class SensorRateLimiter {
     private RateLimiter createLimiter(String sensorId) {
         return RateLimiter.of("sensor-" + sensorId, getConfig());
     }
-
-    public int getRemainingPermits(String sensorId) {
-        if (!enabled) {
-            return Integer.MAX_VALUE;
-        }
-        RateLimiter limiter = limiters.get(sensorId);
-        if (limiter == null) {
-            return requestsPerMinute;
-        }
-        return limiter.getMetrics().getAvailablePermissions();
-    }
 }

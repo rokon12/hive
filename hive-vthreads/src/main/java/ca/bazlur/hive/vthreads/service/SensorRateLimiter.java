@@ -69,22 +69,4 @@ public class SensorRateLimiter {
         // Record this request
         window.addLast(now);
     }
-
-    public int getRemainingPermits(String sensorId) {
-        if (!enabled) {
-            return Integer.MAX_VALUE;
-        }
-
-        ConcurrentLinkedDeque<Long> window = windows.get(sensorId);
-        if (window == null) {
-            return requestsPerMinute;
-        }
-
-        long now = Instant.now().toEpochMilli();
-        long cutoff = now - WINDOW_MS;
-
-        // Count non-expired entries
-        int count = (int) window.stream().filter(ts -> ts >= cutoff).count();
-        return Math.max(0, requestsPerMinute - count);
-    }
 }
