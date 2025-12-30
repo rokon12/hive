@@ -1,5 +1,5 @@
 # Build stage
-FROM eclipse-temurin:25-jdk AS builder
+FROM maven:3.9-eclipse-temurin-25 AS builder
 
 WORKDIR /app
 
@@ -12,7 +12,6 @@ COPY hive-reactive/src /app/src
 
 # Build the application (skip tests for faster builds)
 RUN --mount=type=cache,target=/root/.m2 \
-    cd /app && \
     mvn -f /app/parent-pom.xml install -N -q && \
     mvn package -DskipTests -q
 
