@@ -716,3 +716,64 @@ Full benchmark with 500 concurrent users, 7+ minutes runtime:
 2. **Better memory locality** - Stack-based execution vs scattered heap allocations
 3. **Simpler context switching** - JVM-managed lightweight threads vs reactive context propagation
 4. **Linear scalability** - Handles 500 concurrent users without degradation
+
+### JFR Profiling (CPU, GC, Threads)
+
+Run benchmarks with Java Flight Recorder to capture detailed JVM metrics:
+
+```bash
+# Run JFR benchmark (60 seconds, 50 VUs)
+./benchmark/run-jfr-benchmark.sh
+
+# Custom duration and load
+./benchmark/run-jfr-benchmark.sh -d 120s -v 100
+
+# Analyze existing recordings
+./benchmark/run-jfr-benchmark.sh -a
+
+# Run with cleanup
+./benchmark/run-jfr-benchmark.sh -c
+```
+
+**What JFR Captures:**
+- CPU usage and hot methods
+- GC activity (pause times, heap usage)
+- Thread states and contention
+- Memory allocation rates
+- I/O operations
+
+**Viewing JFR Recordings:**
+```bash
+# Command line summary
+jfr summary benchmark/recordings/reactive.jfr
+jfr summary benchmark/recordings/vthreads.jfr
+
+# Or open in GUI tools:
+# - JDK Mission Control: jmc
+# - IntelliJ IDEA: File > Open > select .jfr file
+```
+
+```
+┌─────────────────────────────────────────────────────────────────────────────┐
+│                         JFR PROFILING SETUP                                  │
+├─────────────────────────────────────────────────────────────────────────────┤
+│                                                                              │
+│   ┌──────────────┐     ┌─────────────────────┐     ┌──────────────────────┐ │
+│   │              │     │  hive-reactive-jfr  │     │                      │ │
+│   │     k6       │────►│  + JFR Recording    │────►│  reactive.jfr        │ │
+│   │  Load Test   │     │  :8081              │     │                      │ │
+│   │              │     ├─────────────────────┤     ├──────────────────────┤ │
+│   │              │     │  hive-vthreads-jfr  │     │                      │ │
+│   │              │────►│  + JFR Recording    │────►│  vthreads.jfr        │ │
+│   └──────────────┘     │  :8082              │     │                      │ │
+│                        └─────────────────────┘     └──────────────────────┘ │
+│                                                              │              │
+│                                                              ▼              │
+│                                                     ┌──────────────────┐   │
+│                                                     │  JDK Mission     │   │
+│                                                     │  Control / jfr   │   │
+│                                                     │  CLI / IntelliJ  │   │
+│                                                     └──────────────────┘   │
+│                                                                              │
+└─────────────────────────────────────────────────────────────────────────────┘
+```

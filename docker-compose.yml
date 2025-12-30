@@ -93,5 +93,82 @@ services:
       hive-vthreads:
         condition: service_healthy
 
+  # ============================================================
+  # JFR-enabled services for profiling (use with --profile jfr)
+  # ============================================================
+
+  hive-reactive-jfr:
+    build:
+      context: .
+      dockerfile: hive-reactive/Dockerfile
+    ports:
+      - "8081:8080"
+    environment:
+      SPRING_R2DBC_URL: r2dbc:postgresql://postgres:5432/hive
+      SPRING_R2DBC_USERNAME: postgres
+      SPRING_R2DBC_PASSWORD: postgres
+      SERVER_PORT: 8080
+      HIVE_RATE_LIMIT_ENABLED: false
+      JAVA_OPTS: >-
+        -XX:+UseG1GC
+        -XX:MaxGCPauseMillis=100
+        -XX:StartFlightRecording=filename=/recordings/reactive.jfr,dumponexit=true,settings=profile
+        -XX:FlightRecorderOptions=stackdepth=256
+    volumes:
+      - ./benchmark/recordings:/recordings
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 512M
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    profiles:
+      - jfr
+
+  hive-vthreads-jfr:
+    build:
+      context: .
+      dockerfile: hive-vthreads/Dockerfile
+    ports:
+      - "8082:8080"
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/hive
+      SPRING_DATASOURCE_USERNAME: postgres
+      SPRING_DATASOURCE_PASSWORD: postgres
+      SERVER_PORT: 8080
+      HIVE_RATE_LIMIT_ENABLED: false
+      JAVA_OPTS: >-
+        --enable-preview
+        -XX:+UseG1GC
+        -XX:MaxGCPauseMillis=100
+        -XX:StartFlightRecording=filename=/recordings/vthreads.jfr,dumponexit=true,settings=profile
+        -XX:FlightRecorderOptions=stackdepth=256
+    volumes:
+      - ./benchmark/recordings:/recordings
+    deploy:
+      resources:
+        limits:
+          cpus: '2'
+          memory: 512M
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+    profiles:
+      - jfr
+
 volumes:
   postgres_data:
