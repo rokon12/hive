@@ -15,8 +15,8 @@ RUN --mount=type=cache,target=/root/.m2 \
     mvn -f /app/parent-pom.xml install -N -q && \
     mvn package -DskipTests -q
 
-# Runtime stage
-FROM eclipse-temurin:25-jre
+# Runtime stage (using JDK for JFR/jcmd support)
+FROM eclipse-temurin:25-jdk
 
 WORKDIR /app
 
