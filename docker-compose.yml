@@ -102,7 +102,7 @@ services:
       context: .
       dockerfile: hive-reactive/Dockerfile
     ports:
-      - "8081:8080"
+      - "9081:8080"
     environment:
       SPRING_R2DBC_URL: r2dbc:postgresql://postgres:5432/hive
       SPRING_R2DBC_USERNAME: postgres
@@ -138,7 +138,7 @@ services:
       context: .
       dockerfile: hive-vthreads/Dockerfile
     ports:
-      - "8082:8080"
+      - "9082:8080"
     environment:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/hive
       SPRING_DATASOURCE_USERNAME: postgres

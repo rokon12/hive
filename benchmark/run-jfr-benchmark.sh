@@ -97,9 +97,9 @@ start_jfr_services() {
     # Start postgres and JFR-enabled services
     docker compose --profile jfr up -d postgres hive-reactive-jfr hive-vthreads-jfr
 
-    # Wait for services
-    wait_for_service "http://localhost:8081" "hive-reactive-jfr"
-    wait_for_service "http://localhost:8082" "hive-vthreads-jfr"
+    # Wait for services (JFR services use ports 9081/9082)
+    wait_for_service "http://localhost:9081" "hive-reactive-jfr"
+    wait_for_service "http://localhost:9082" "hive-vthreads-jfr"
 
     log_success "JFR-enabled services are running!"
 }
@@ -108,12 +108,13 @@ run_load_test() {
     log_header "Running Load Test (${TEST_DURATION}, ${TEST_VUS} VUs)"
 
     # Create a simple inline k6 script for JFR testing
+    # JFR services run on ports 9081/9082
     k6 run --duration "$TEST_DURATION" --vus "$TEST_VUS" - <<'EOF'
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 
-const REACTIVE_URL = __ENV.REACTIVE_URL || 'http://localhost:8081';
-const VTHREADS_URL = __ENV.VTHREADS_URL || 'http://localhost:8082';
+const REACTIVE_URL = __ENV.REACTIVE_URL || 'http://localhost:9081';
+const VTHREADS_URL = __ENV.VTHREADS_URL || 'http://localhost:9082';
 const sensors = ['t-1', 't-2', 't-3', 't-4', 't-5', 't-6'];
 
 export default function () {
