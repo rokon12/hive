@@ -564,6 +564,110 @@ hive/
 │       ├── config/                # Resilience4j config
 │       └── exception/             # Custom exceptions
 │
-├── docker-compose.yml             # PostgreSQL setup
+├── benchmark/                     # Load testing scripts
+│   ├── k6-script.js               # Full benchmark scenarios
+│   ├── simple-test.js             # Quick comparison test
+│   └── run-benchmark.sh           # Benchmark runner
+│
+├── docker-compose.yml             # Full stack setup
 └── README.md                      # This file
+```
+
+---
+
+## 14. Benchmarking
+
+### Prerequisites
+
+- Docker and Docker Compose
+- k6 load testing tool (`brew install k6` on macOS)
+
+### Quick Start
+
+```bash
+# 1. Start all services with Docker
+docker compose up -d
+
+# 2. Wait for services to be healthy
+docker compose ps
+
+# 3. Run quick benchmark
+./benchmark/run-benchmark.sh -t simple
+
+# 4. Run full benchmark suite
+./benchmark/run-benchmark.sh -t full
+```
+
+### Docker Compose Services
+
+```
+┌─────────────────────────────────────────────────────────────────────────┐
+│                         DOCKER COMPOSE STACK                             │
+├─────────────────────────────────────────────────────────────────────────┤
+│                                                                          │
+│   ┌──────────────┐     ┌──────────────┐     ┌──────────────┐            │
+│   │              │────►│ hive-reactive │────►│              │            │
+│   │     k6       │     │   :8081      │     │  PostgreSQL  │            │
+│   │  Load Tester │     │  (2 CPU/512M)│     │    :5432     │            │
+│   │              │     └──────────────┘     │              │            │
+│   │              │     ┌──────────────┐     │              │            │
+│   │              │────►│ hive-vthreads │────►│              │            │
+│   └──────────────┘     │   :8082      │     └──────────────┘            │
+│                        │  (2 CPU/512M)│                                  │
+│                        └──────────────┘                                  │
+│                                                                          │
+│   Same resource limits ensure fair comparison                           │
+└─────────────────────────────────────────────────────────────────────────┘
+```
+
+### Benchmark Scenarios
+
+| Scenario | Description | Duration |
+|----------|-------------|----------|
+| Warmup | JVM warmup with light load | 30s |
+| Throughput | Ramp from 0→200 VUs | 3min |
+| Latency | Constant 100 req/s | 2min |
+| Spike | Sudden burst to 500 VUs | 1min |
+
+### Running Benchmarks
+
+```bash
+# Quick test (50 seconds)
+./benchmark/run-benchmark.sh -t simple
+
+# Full benchmark suite (~8 minutes)
+./benchmark/run-benchmark.sh -t full
+
+# With Docker (builds and starts containers)
+./benchmark/run-benchmark.sh -t simple -d
+
+# Docker with cleanup after test
+./benchmark/run-benchmark.sh -t full -d -c
+```
+
+### Manual k6 Commands
+
+```bash
+# Run against local services
+k6 run -e REACTIVE_URL=http://localhost:8081 \
+       -e VTHREADS_URL=http://localhost:8082 \
+       benchmark/simple-test.js
+
+# Run inside Docker network
+docker compose run --rm k6 run /scripts/simple-test.js
+```
+
+### Sample Output
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│               QUICK BENCHMARK RESULTS                           │
+├─────────────────────────────────────────────────────────────────┤
+│  Metric          Reactive        VThreads       Winner          │
+├─────────────────────────────────────────────────────────────────┤
+│  avg              12.34ms         11.87ms       VThreads        │
+│  P50              10.21ms          9.85ms       VThreads        │
+│  P95              25.43ms         24.12ms       VThreads        │
+│  P99              45.67ms         42.33ms       VThreads        │
+└─────────────────────────────────────────────────────────────────┘
 ```
