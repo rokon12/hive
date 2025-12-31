@@ -64,10 +64,8 @@ public class IngestionService {
     public Mono<ProcessingResult> process(TemperatureReading reading) {
         return rateLimiter.checkLimit(reading.sensorId())
                 .then(Mono.zip(
-                        // Operation 1: Broadcast to SSE subscribers
-                        broadcaster.broadcast(reading).thenReturn(reading),
-                        // Operation 2: Fetch enriched weather (with retry logic inside)
-                        weatherService.fetchEnrichedWeather(DEFAULT_LOCATION)
+                        broadcaster.broadcast(reading).thenReturn(reading),// Operation 1: Broadcast to SSE subscribers
+                        weatherService.fetchEnrichedWeather(DEFAULT_LOCATION)// Operation 2: Fetch enriched weather (with retry logic inside)
                 ))
                 .flatMap(tuple -> {
                     TemperatureReading savedReading = tuple.getT1();
@@ -82,18 +80,7 @@ public class IngestionService {
                         result.reading().temperature(),
                         result.weather().available() ? result.weather().temperature() : "N/A",
                         String.format("%.1f", result.deltaFromOutdoor())))
-                // Check thresholds and trigger alerts if needed
-                .flatMap(alertService::checkAndAlert);
-    }
-
-    /**
-     * Simple processing without weather (for backward compatibility).
-     */
-    public Mono<Void> processSimple(TemperatureReading reading) {
-        return Mono.when(
-                repository.save(reading, WeatherData.unavailable(DEFAULT_LOCATION)),
-                broadcaster.broadcast(reading)
-        ).then();
+                .flatMap(alertService::checkAndAlert); // Check thresholds and trigger alerts if needed
     }
 
     private double calculateDelta(double indoorTemp, WeatherData weather) {

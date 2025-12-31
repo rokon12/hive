@@ -2,6 +2,7 @@ package ca.bazlur.hive.reactive.service;
 
 import ca.bazlur.hive.reactive.model.HourlyStat;
 import ca.bazlur.hive.reactive.model.SensorAggregate;
+import ca.bazlur.hive.reactive.model.TemperatureReading;
 import ca.bazlur.hive.reactive.repository.AggregationRepository;
 import ca.bazlur.hive.reactive.repository.ReadingRepository;
 import org.slf4j.Logger;
@@ -81,7 +82,7 @@ public class AggregationService {
         log.info("Computing hourly stats for hour starting at {}", hourStart);
 
         readingRepository.latestTemperatures()
-                .map(reading -> reading.sensorId())
+                .map(TemperatureReading::sensorId)
                 .distinct()
                 .flatMap(sensorId -> computeAndSaveHourlyStat(sensorId, hourStart))
                 .doOnComplete(() -> log.info("Hourly stats computation complete"))

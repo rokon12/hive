@@ -2,6 +2,7 @@ package ca.bazlur.hive.vthreads.service;
 
 import ca.bazlur.hive.vthreads.model.HourlyStat;
 import ca.bazlur.hive.vthreads.model.SensorAggregate;
+import ca.bazlur.hive.vthreads.model.TemperatureReading;
 import ca.bazlur.hive.vthreads.repository.AggregationRepository;
 import ca.bazlur.hive.vthreads.repository.ReadingRepository;
 import org.slf4j.Logger;
@@ -81,7 +82,7 @@ public class AggregationService {
 
         // Get all unique sensor IDs
         Set<String> sensorIds = readingRepository.latestTemperatures().stream()
-                .map(reading -> reading.sensorId())
+                .map(TemperatureReading::sensorId)
                 .collect(Collectors.toSet());
 
         // Compute and save stats for each sensor

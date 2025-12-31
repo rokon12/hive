@@ -95,17 +95,6 @@ public class IngestionService {
         }
     }
 
-    /**
-     * Simple processing without weather (for backward compatibility).
-     */
-    public void processSimple(TemperatureReading reading) throws InterruptedException {
-        try (var scope = StructuredTaskScope.open()) {
-            scope.fork(() -> repository.save(reading, WeatherData.unavailable(DEFAULT_LOCATION)));
-            scope.fork(() -> broadcaster.broadcast(reading));
-            scope.join();
-        }
-    }
-
     private double calculateDelta(double indoorTemp, WeatherData weather) {
         if (!weather.available()) {
             return 0.0;
