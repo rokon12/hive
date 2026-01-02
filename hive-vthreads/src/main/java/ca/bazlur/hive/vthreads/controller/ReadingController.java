@@ -53,7 +53,7 @@ public class ReadingController {
     }
 
     @PostMapping("/readings")
-    public ProcessingResult submit(@Valid @RequestBody TemperatureReading reading) throws Exception {
+    public ProcessingResult submit(@Valid @RequestBody TemperatureReading reading) {
         return ingestionService.process(reading);
     }
 

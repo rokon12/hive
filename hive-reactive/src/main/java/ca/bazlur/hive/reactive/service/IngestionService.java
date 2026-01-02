@@ -80,7 +80,11 @@ public class IngestionService {
                         result.reading().temperature(),
                         result.weather().available() ? result.weather().temperature() : "N/A",
                         String.format("%.1f", result.deltaFromOutdoor())))
-                .flatMap(alertService::checkAndAlert); // Check thresholds and trigger alerts if needed
+                .flatMap(alertService::checkAndAlert) // Check thresholds and trigger alerts if needed
+                .onErrorResume(ex -> {
+                    log.error("Failed to process reading for sensor {}", reading.sensorId(), ex);
+                    return Mono.just(ProcessingResult.failed(reading, ex));
+                });
     }
 
     private double calculateDelta(double indoorTemp, WeatherData weather) {

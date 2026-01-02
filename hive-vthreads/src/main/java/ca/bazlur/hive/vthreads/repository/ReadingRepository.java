@@ -3,6 +3,7 @@ package ca.bazlur.hive.vthreads.repository;
 import ca.bazlur.hive.vthreads.model.ReadingDetails;
 import ca.bazlur.hive.vthreads.model.TemperatureReading;
 import ca.bazlur.hive.vthreads.model.WeatherData;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -14,13 +15,33 @@ import java.util.List;
 @Repository
 public class ReadingRepository {
     private final JdbcTemplate jdbcTemplate;
+    private final boolean demoDbError;
 
-    public ReadingRepository(JdbcTemplate jdbcTemplate) {
+    public ReadingRepository(
+            JdbcTemplate jdbcTemplate,
+            @Value("${hive.demo.db-error:false}") boolean demoDbError
+    ) {
         this.jdbcTemplate = jdbcTemplate;
+        this.demoDbError = demoDbError;
     }
 
     public void save(TemperatureReading reading, WeatherData weather) {
-        jdbcTemplate.update("""
+        String insertSql = demoDbError
+                ? """
+                        INSERT INTO readings (
+                            sensor_id,
+                            temperature,
+                            reading_time_broken,
+                            outdoor_temperature,
+                            humidity,
+                            wind_speed,
+                            weather_location,
+                            weather_fetched_at,
+                            weather_available
+                        )
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """
+                : """
                         INSERT INTO readings (
                             sensor_id,
                             temperature,
@@ -33,7 +54,8 @@ public class ReadingRepository {
                             weather_available
                         )
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                        """,
+                        """;
+        jdbcTemplate.update(insertSql,
                 reading.sensorId(),
                 reading.temperature(),
                 Timestamp.from(reading.timestamp()),

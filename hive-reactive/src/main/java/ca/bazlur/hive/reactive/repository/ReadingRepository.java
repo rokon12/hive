@@ -4,6 +4,7 @@ import ca.bazlur.hive.reactive.model.ReadingDetails;
 import ca.bazlur.hive.reactive.model.TemperatureReading;
 import ca.bazlur.hive.reactive.model.WeatherData;
 import io.r2dbc.spi.Row;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.stereotype.Repository;
 import reactor.core.publisher.Flux;
@@ -52,13 +53,21 @@ public class ReadingRepository {
         """;
 
     private final DatabaseClient databaseClient;
+    private final boolean demoDbError;
 
-    public ReadingRepository(DatabaseClient databaseClient) {
+    public ReadingRepository(
+            DatabaseClient databaseClient,
+            @Value("${hive.demo.db-error:false}") boolean demoDbError
+    ) {
         this.databaseClient = databaseClient;
+        this.demoDbError = demoDbError;
     }
 
     public Mono<Void> save(TemperatureReading reading, WeatherData weather) {
-        return databaseClient.sql(INSERT_READING)
+        String insertSql = demoDbError
+                ? INSERT_READING.replace("reading_time", "reading_time_broken")
+                : INSERT_READING;
+        return databaseClient.sql(insertSql)
             .bind("sensorId", reading.sensorId())
             .bind("temperature", reading.temperature())
             .bind("readingTime", reading.timestamp())
